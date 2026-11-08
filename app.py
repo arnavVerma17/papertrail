@@ -88,6 +88,8 @@ if "batch_evidence_rows" not in st.session_state:
     st.session_state.batch_evidence_rows = []
 if "batch_evidence_signature" not in st.session_state:
     st.session_state.batch_evidence_signature = None
+if "batch_evidence_answers" not in st.session_state:
+    st.session_state.batch_evidence_answers = []
 
 
 @st.cache_resource(show_spinner=False)
@@ -784,6 +786,10 @@ with st.expander("Batch evidence matrix", expanded=False):
             placeholder="What methods are used?\nWhat limitations are reported?\nWhat evidence supports the main result?",
             max_chars=6_000,
         )
+        draft_batch_answers = st.checkbox(
+            "Draft cited answers too (up to 5 questions)",
+            help="Uses the local answer model once for each question. Always inspect the cited passages.",
+        )
         batch_submitted = st.form_submit_button(
             "Build evidence matrix",
             type="primary",
@@ -802,8 +808,11 @@ with st.expander("Batch evidence matrix", expanded=False):
             st.warning("Enter at least one question, with each question on its own line.")
         elif len(batch_questions) > 15:
             st.warning("The batch limit is 15 unique questions. Remove some lines and submit again.")
+        elif draft_batch_answers and len(batch_questions) > 5:
+            st.warning("Cited answer drafting is limited to five questions per run. Reduce the list or turn off answer drafting.")
         else:
             batch_rows = []
+            batch_answers = []
             batch_signature = (
                 st.session_state.index_version,
                 tuple(selected_sources),
@@ -811,6 +820,7 @@ with st.expander("Batch evidence matrix", expanded=False):
             )
             try:
                 with st.spinner(f"Searching {len(batch_questions)} questions across the selected papers..."):
+                    batch_answer_model = get_answer_generator() if draft_batch_answers else None
                     for batch_question in batch_questions:
                         if search_mode == "TF-IDF":
                             method_results = [("TF-IDF", search_chunks(search_chunks_scope, batch_question, 3))]
@@ -863,11 +873,47 @@ with st.expander("Batch evidence matrix", expanded=False):
                                     "Score": round(float(score), 4),
                                     "Evidence": matched_chunk.text[:1_600],
                                 })
+                        if draft_batch_answers and batch_answer_model:
+                            answer_evidence = (
+                                reciprocal_rank_fusion(
+                                    method_results[0][1], method_results[1][1], limit=4
+                                )
+                                if len(method_results) > 1
+                                else method_results[0][1][:4]
+                            )
+                            if answer_evidence:
+                                tokenizer, generator = batch_answer_model
+                                answer_text, cited_passages = generate_grounded_answer(
+                                    batch_question,
+                                    answer_evidence,
+                                    tokenizer,
+                                    generator,
+                                )
+                                answer_sources = [
+                                    {
+                                        "citation_number": passage_number,
+                                        "filename": answer_evidence[passage_number - 1][0].source,
+                                        "location": answer_evidence[passage_number - 1][0].citation_location,
+                                        "excerpt": answer_evidence[passage_number - 1][0].text[:1_600],
+                                    }
+                                    for passage_number in cited_passages
+                                    if 1 <= passage_number <= len(answer_evidence)
+                                ]
+                            else:
+                                answer_text = "I couldn’t find relevant passages that support an answer."
+                                answer_sources = []
+                            batch_answers.append({
+                                "Question": batch_question,
+                                "Answer": answer_text or "I couldn’t draft a supported answer from the retrieved evidence.",
+                                "Sources": answer_sources,
+                            })
                 st.session_state.batch_evidence_rows = batch_rows
                 st.session_state.batch_evidence_signature = batch_signature
+                st.session_state.batch_evidence_answers = batch_answers
             except Exception as error:
                 st.session_state.batch_evidence_rows = []
                 st.session_state.batch_evidence_signature = None
+                st.session_state.batch_evidence_answers = []
                 st.error(f"Could not build the evidence matrix: {error}")
 
     current_batch_signature = (
@@ -891,6 +937,38 @@ with st.expander("Batch evidence matrix", expanded=False):
             mime="text/csv",
             width="stretch",
         )
+        if st.session_state.batch_evidence_answers:
+            st.markdown("#### Grounded answer drafts")
+            answer_report_lines = ["# Papertrail batch research report", ""]
+            for answer_index, batch_answer in enumerate(st.session_state.batch_evidence_answers, start=1):
+                st.markdown(f"**{answer_index}. {batch_answer['Question']}**")
+                st.write(batch_answer["Answer"])
+                answer_report_lines.extend([
+                    f"## {answer_index}. {batch_answer['Question']}",
+                    "",
+                    str(batch_answer["Answer"]),
+                    "",
+                    "### Cited passages",
+                    "",
+                ])
+                for answer_source in batch_answer["Sources"]:
+                    citation = (
+                        f"[{answer_source['citation_number']}] {answer_source['filename']} · "
+                        f"{answer_source['location']}"
+                    )
+                    with st.expander(citation):
+                        st.write(answer_source["excerpt"])
+                    answer_report_lines.extend([f"- **{citation}**", f"  > {answer_source['excerpt']}", ""])
+                if not batch_answer["Sources"]:
+                    answer_report_lines.extend(["No supporting source passages were cited.", ""])
+            answer_report = "\n".join(answer_report_lines)
+            st.download_button(
+                "Download cited answer report (.md)",
+                data=answer_report.encode("utf-8"),
+                file_name="papertrail-batch-research-report.md",
+                mime="text/markdown",
+                width="stretch",
+            )
     elif st.session_state.batch_evidence_rows:
         st.caption("The library, selected papers, or retrieval method changed. Rebuild the matrix to refresh its evidence.")
 

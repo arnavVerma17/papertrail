@@ -41,7 +41,7 @@ Use **Research chat** below search results for follow-up questions. Each turn re
 - Question-aware passage chunking for numbered Q&A PDFs, with overlap for longer answers
 - Local TF-IDF and sentence embedding retrieval, with no API key required
 - Hybrid reciprocal-rank fusion of keyword and semantic rankings, with TF-IDF fallback
-- Batch evidence matrix for up to 15 research questions, with source-cited CSV export
+- Batch evidence matrix for up to 15 research questions, with source-cited CSV export and optional grounded answer drafts for up to five questions
 - Semantic ranking checks query terms and filters weak matches
 - Side-by-side retrieval comparison
 - Extractive answer drafts with source-location citations and an abstain option
