@@ -12,6 +12,7 @@ from research_assistant.search import (
     embed_chunks,
     extract_grounded_answer,
     load_embedding_model,
+    reciprocal_rank_fusion,
     search_chunks,
     semantic_search_chunks,
 )
@@ -78,10 +79,15 @@ if "library_notice" not in st.session_state:
 if "active_search" not in st.session_state:
     st.session_state.active_search = {
         "query": "",
-        "retrieval": "Semantic",
+        "retrieval": "Hybrid",
         "answer_style": "Extractive",
         "limit": 5,
+        "sources": list(st.session_state.processed_names),
     }
+if "batch_evidence_rows" not in st.session_state:
+    st.session_state.batch_evidence_rows = []
+if "batch_evidence_signature" not in st.session_state:
+    st.session_state.batch_evidence_signature = None
 
 
 @st.cache_resource(show_spinner=False)
@@ -102,6 +108,9 @@ def rebuild_library_index():
         for document_chunks in st.session_state.document_chunks.values()
         for chunk in document_chunks
     ]
+    st.session_state.pop("search_source_filter", None)
+    if "active_search" in st.session_state:
+        st.session_state.active_search["sources"] = list(st.session_state.processed_names)
     st.session_state.index_version += 1
     st.session_state.evaluation_cases = []
     st.session_state.evaluation_report = None
@@ -454,10 +463,22 @@ else:
 st.subheader("Ask your library")
 with st.form("paper_search_form"):
     search_input = st.text_input("Research question", placeholder="For example: What methods improved model calibration?")
+    saved_sources = st.session_state.active_search.get("sources", st.session_state.processed_names)
+    default_sources = [name for name in saved_sources if name in st.session_state.processed_names]
+    if not default_sources:
+        default_sources = list(st.session_state.processed_names)
+    source_filter_input = st.multiselect(
+        "Search within documents",
+        options=st.session_state.processed_names,
+        default=default_sources,
+        key="search_source_filter",
+        disabled=not chunks,
+        help="Search and chat use only the selected documents. Re-indexing updates this selection to include the current library.",
+    )
     retrieval_input = st.segmented_control(
         "Retrieval method",
-        ["Semantic", "TF-IDF", "Compare"],
-        default="Semantic",
+        ["Hybrid", "Semantic", "TF-IDF", "Compare"],
+        default="Hybrid",
         disabled=not chunks,
     )
     answer_styles = ["Extractive", "Abstractive"]
@@ -474,19 +495,38 @@ with st.form("paper_search_form"):
     elif st.session_state.embeddings is None:
         st.caption("Compare sources requires a working semantic index.")
     limit_input = st.slider("Passages to show", 1, 10, 5, disabled=not chunks)
-    search_submitted = st.form_submit_button("Search papers", type="primary", width="stretch")
+    search_submitted = st.form_submit_button(
+        "Search papers", type="primary", width="stretch", disabled=not source_filter_input
+    )
 if search_submitted:
+    previous_sources = st.session_state.active_search.get("sources", st.session_state.processed_names)
+    if set(previous_sources) != set(source_filter_input):
+        st.session_state.research_chat = []
     st.session_state.active_search = {
         "query": search_input.strip(),
-        "retrieval": retrieval_input or "Semantic",
+        "retrieval": retrieval_input or "Hybrid",
         "answer_style": answer_style_input or "Extractive",
         "limit": limit_input,
+        "sources": list(source_filter_input),
     }
 
 query = st.session_state.active_search["query"]
 search_mode = st.session_state.active_search["retrieval"]
 answer_style = st.session_state.active_search["answer_style"]
 limit = st.session_state.active_search["limit"]
+selected_sources = [
+    name for name in st.session_state.active_search.get("sources", st.session_state.processed_names)
+    if name in st.session_state.processed_names
+]
+if not selected_sources:
+    selected_sources = list(st.session_state.processed_names)
+selected_indices = [index for index, chunk in enumerate(chunks) if chunk.source in selected_sources]
+search_chunks_scope = [chunks[index] for index in selected_indices]
+search_embeddings_scope = (
+    st.session_state.embeddings[selected_indices]
+    if st.session_state.embeddings is not None
+    else None
+)
 notebook_answer = ""
 notebook_sources: list[dict[str, str]] = []
 
@@ -494,27 +534,39 @@ if query.strip():
     if not chunks:
         st.info("Add documents in the sidebar and index them to start searching.")
     else:
-        candidate_limit = len(chunks) if answer_style == "Compare sources" else limit
+        candidate_limit = len(search_chunks_scope) if answer_style == "Compare sources" else limit
         semantic_candidates = []
         keyword_candidates = []
-        if search_mode == "Semantic":
+        hybrid_candidates = []
+        if search_mode == "Hybrid":
+            fusion_limit = min(len(search_chunks_scope), max(20, candidate_limit * 3))
+            keyword_candidates = search_chunks(search_chunks_scope, query, fusion_limit)
+            if search_embeddings_scope is not None:
+                semantic_candidates = semantic_search_chunks(
+                    search_chunks_scope, query, search_embeddings_scope, get_embedding_model(), fusion_limit
+                )
+            hybrid_candidates = reciprocal_rank_fusion(
+                semantic_candidates, keyword_candidates, limit=candidate_limit
+            )
+            result_sets = [("Hybrid matches · semantic + TF-IDF", hybrid_candidates[:limit])]
+        elif search_mode == "Semantic":
             if st.session_state.embeddings is None:
                 st.warning("Semantic index is unavailable. Re-index the documents after installing the embedding dependency, or switch to TF-IDF.")
             else:
                 semantic_candidates = semantic_search_chunks(
-                    chunks, query, st.session_state.embeddings, get_embedding_model(), candidate_limit
+                    search_chunks_scope, query, search_embeddings_scope, get_embedding_model(), candidate_limit
                 )
             result_sets = [("Semantic matches", semantic_candidates[:limit])]
         elif search_mode == "TF-IDF":
-            keyword_candidates = search_chunks(chunks, query, candidate_limit)
+            keyword_candidates = search_chunks(search_chunks_scope, query, candidate_limit)
             result_sets = [("Keyword matches", keyword_candidates[:limit])]
         else:
-            keyword_candidates = search_chunks(chunks, query, candidate_limit)
+            keyword_candidates = search_chunks(search_chunks_scope, query, candidate_limit)
             semantic_candidates = (
                 semantic_search_chunks(
-                    chunks, query, st.session_state.embeddings, get_embedding_model(), candidate_limit
+                    search_chunks_scope, query, search_embeddings_scope, get_embedding_model(), candidate_limit
                 )
-                if st.session_state.embeddings is not None
+                if search_embeddings_scope is not None
                 else []
             )
             result_sets = [
@@ -524,7 +576,11 @@ if query.strip():
         if not any(result for _, result in result_sets):
             st.info("No matching text found. Try different terms or check whether the document contains searchable text.")
         else:
-            answer_evidence = semantic_candidates or keyword_candidates
+            if len(selected_sources) < len(st.session_state.processed_names):
+                st.caption(f"Searching {len(selected_sources)} of {len(st.session_state.processed_names)} indexed documents.")
+            answer_evidence = (
+                hybrid_candidates if search_mode == "Hybrid" else semantic_candidates or keyword_candidates
+            )
             if answer_style == "Compare sources":
                 answer_evidence = diversify_by_source(answer_evidence, max(limit, 2))
             if st.session_state.embeddings is not None and answer_evidence:
@@ -703,12 +759,15 @@ if query.strip():
                     continue
                 st.markdown(f"#### {heading}")
                 is_semantic = heading.startswith("Semantic")
+                is_hybrid = heading.startswith("Hybrid")
                 ranking_note = (
                     "Ranked by semantic similarity and query-term relevance."
                     if is_semantic
+                    else "Combined by reciprocal rank fusion across semantic and TF-IDF rankings."
+                    if is_hybrid
                     else "Ranked locally by TF-IDF cosine similarity."
                 )
-                score_label = "Relevance score" if is_semantic else "Cosine similarity"
+                score_label = "Relevance score" if is_semantic else "Fusion score" if is_hybrid else "Cosine similarity"
                 st.caption(f"Showing {len(results)} passages. {ranking_note}")
                 for chunk, score in results:
                     with st.container(border=True):
@@ -717,8 +776,128 @@ if query.strip():
 else:
     st.info("Start by adding a few papers in the sidebar, then search for a concept, method, or finding.")
 
+with st.expander("Batch evidence matrix", expanded=False):
+    st.caption("Search up to 15 research questions at once. Papertrail returns source passages and locations; it does not invent a combined answer.")
+    with st.form("batch_evidence_form"):
+        batch_questions_text = st.text_area(
+            "One research question per line",
+            placeholder="What methods are used?\nWhat limitations are reported?\nWhat evidence supports the main result?",
+            max_chars=6_000,
+        )
+        batch_submitted = st.form_submit_button(
+            "Build evidence matrix",
+            type="primary",
+            width="stretch",
+            disabled=not search_chunks_scope,
+        )
+    if batch_submitted:
+        batch_questions = []
+        seen_batch_questions = set()
+        for line in batch_questions_text.splitlines():
+            question = line.strip()
+            if question and question.casefold() not in seen_batch_questions:
+                batch_questions.append(question)
+                seen_batch_questions.add(question.casefold())
+        if not batch_questions:
+            st.warning("Enter at least one question, with each question on its own line.")
+        elif len(batch_questions) > 15:
+            st.warning("The batch limit is 15 unique questions. Remove some lines and submit again.")
+        else:
+            batch_rows = []
+            batch_signature = (
+                st.session_state.index_version,
+                tuple(selected_sources),
+                search_mode,
+            )
+            try:
+                with st.spinner(f"Searching {len(batch_questions)} questions across the selected papers..."):
+                    for batch_question in batch_questions:
+                        if search_mode == "TF-IDF":
+                            method_results = [("TF-IDF", search_chunks(search_chunks_scope, batch_question, 3))]
+                        elif search_mode == "Semantic":
+                            if search_embeddings_scope is None:
+                                method_results = [("TF-IDF fallback", search_chunks(search_chunks_scope, batch_question, 3))]
+                            else:
+                                method_results = [(
+                                    "Semantic",
+                                    semantic_search_chunks(
+                                        search_chunks_scope, batch_question, search_embeddings_scope,
+                                        get_embedding_model(), 3,
+                                    ),
+                                )]
+                        elif search_mode == "Compare":
+                            batch_semantic = (
+                                semantic_search_chunks(
+                                    search_chunks_scope, batch_question, search_embeddings_scope,
+                                    get_embedding_model(), 3,
+                                )
+                                if search_embeddings_scope is not None
+                                else []
+                            )
+                            method_results = [
+                                ("TF-IDF", search_chunks(search_chunks_scope, batch_question, 3)),
+                                ("Semantic", batch_semantic),
+                            ]
+                        else:
+                            batch_keyword = search_chunks(search_chunks_scope, batch_question, 20)
+                            batch_semantic = (
+                                semantic_search_chunks(
+                                    search_chunks_scope, batch_question, search_embeddings_scope,
+                                    get_embedding_model(), 20,
+                                )
+                                if search_embeddings_scope is not None
+                                else []
+                            )
+                            method_results = [(
+                                "Hybrid" if batch_semantic else "TF-IDF fallback",
+                                reciprocal_rank_fusion(batch_semantic, batch_keyword, limit=3),
+                            )]
+                        for method, matches in method_results:
+                            for rank, (matched_chunk, score) in enumerate(matches, start=1):
+                                batch_rows.append({
+                                    "Question": batch_question,
+                                    "Method": method,
+                                    "Rank": rank,
+                                    "Source": matched_chunk.source,
+                                    "Location": matched_chunk.citation_location,
+                                    "Score": round(float(score), 4),
+                                    "Evidence": matched_chunk.text[:1_600],
+                                })
+                st.session_state.batch_evidence_rows = batch_rows
+                st.session_state.batch_evidence_signature = batch_signature
+            except Exception as error:
+                st.session_state.batch_evidence_rows = []
+                st.session_state.batch_evidence_signature = None
+                st.error(f"Could not build the evidence matrix: {error}")
+
+    current_batch_signature = (
+        st.session_state.index_version,
+        tuple(selected_sources),
+        search_mode,
+    )
+    if (
+        st.session_state.batch_evidence_rows
+        and st.session_state.batch_evidence_signature == current_batch_signature
+    ):
+        st.dataframe(st.session_state.batch_evidence_rows, hide_index=True, width="stretch")
+        batch_csv = io.StringIO(newline="")
+        batch_writer = csv.DictWriter(batch_csv, fieldnames=list(st.session_state.batch_evidence_rows[0]))
+        batch_writer.writeheader()
+        batch_writer.writerows(st.session_state.batch_evidence_rows)
+        st.download_button(
+            "Download evidence matrix (.csv)",
+            data=batch_csv.getvalue().encode("utf-8"),
+            file_name="papertrail-evidence-matrix.csv",
+            mime="text/csv",
+            width="stretch",
+        )
+    elif st.session_state.batch_evidence_rows:
+        st.caption("The library, selected papers, or retrieval method changed. Rebuild the matrix to refresh its evidence.")
+
 st.subheader("Research chat")
-st.caption("Ask follow-up questions about your indexed papers. Replies are drafted from retrieved passages and include source locations.")
+st.caption("Ask follow-up questions about the papers selected above. Replies are drafted from retrieved passages and include source locations.")
+if len(selected_sources) < len(st.session_state.processed_names):
+    st.caption(f"Chat is limited to {len(selected_sources)} selected document(s).")
 chat_controls = st.container(horizontal=True, vertical_alignment="center")
 with chat_controls:
     if st.button("Clear conversation", disabled=not st.session_state.research_chat):
@@ -752,7 +931,9 @@ for message_index, message in enumerate(st.session_state.research_chat):
                 st.caption("Saved to the research notebook.")
 
 chat_prompt = st.chat_input(
-    "Ask a question or follow up about your papers", max_chars=5_000, disabled=not chunks
+    "Ask a question or follow up about your selected papers",
+    max_chars=5_000,
+    disabled=not search_chunks_scope,
 )
 if chat_prompt:
     st.session_state.research_chat.append({"role": "user", "content": chat_prompt})
@@ -769,12 +950,24 @@ if chat_prompt:
     try:
         with st.chat_message("assistant"):
             with st.status("Searching your papers and drafting a cited reply", expanded=False) as status:
-                if st.session_state.embeddings is not None:
+                if search_mode == "Hybrid":
+                    chat_keyword_results = search_chunks(search_chunks_scope, retrieval_query, 20)
+                    chat_semantic_results = (
+                        semantic_search_chunks(
+                            search_chunks_scope, retrieval_query, search_embeddings_scope, get_embedding_model(), 20
+                        )
+                        if search_embeddings_scope is not None
+                        else []
+                    )
+                    chat_results = reciprocal_rank_fusion(
+                        chat_semantic_results, chat_keyword_results, limit=3
+                    )
+                elif search_embeddings_scope is not None:
                     chat_results = semantic_search_chunks(
-                        chunks, retrieval_query, st.session_state.embeddings, get_embedding_model(), 3
+                        search_chunks_scope, retrieval_query, search_embeddings_scope, get_embedding_model(), 3
                     )
                 else:
-                    chat_results = search_chunks(chunks, retrieval_query, 3)
+                    chat_results = search_chunks(search_chunks_scope, retrieval_query, 3)
                 chat_history = st.session_state.research_chat[:-1]
                 if not chat_results:
                     reply, cited_passages = (
@@ -1084,6 +1277,14 @@ with st.expander("Evaluate retrieval"):
                 if st.session_state.embeddings is not None:
                     model = get_embedding_model()
                     strategies.append(("Semantic", lambda q: semantic_search_chunks(chunks, q, st.session_state.embeddings, model, 10)))
+                    strategies.append((
+                        "Hybrid",
+                        lambda q: reciprocal_rank_fusion(
+                            semantic_search_chunks(chunks, q, st.session_state.embeddings, model, 30),
+                            search_chunks(chunks, q, 30),
+                            limit=10,
+                        ),
+                    ))
                 summary_rows, detail_rows, sweep_rows = evaluate_retrieval_cases(cases, strategies, eval_k)
                 judged_unanswerable = unanswerable_queries & set(st.session_state.answer_outcomes)
                 abstention = None

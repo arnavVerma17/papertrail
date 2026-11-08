@@ -138,3 +138,23 @@ def search_chunks(chunks: list[TextChunk], query: str, limit: int = 5) -> list[t
     scores = cosine_similarity(matrix[-1], matrix[:-1]).ravel()
     ranked = scores.argsort()[::-1]
     return [(chunks[int(i)], float(scores[i])) for i in ranked[:limit] if scores[i] > 0]
+
+
+def reciprocal_rank_fusion(
+    *ranked_lists: list[tuple[TextChunk, float]], limit: int = 5, rank_constant: int = 60
+) -> list[tuple[TextChunk, float]]:
+    """Fuse independent ranked lists with reciprocal rank fusion (RRF)."""
+    if limit <= 0 or rank_constant < 0:
+        return []
+    fused: dict[tuple[str, int, str], tuple[TextChunk, float]] = {}
+    for ranked_list in ranked_lists:
+        seen: set[tuple[str, int, str]] = set()
+        for rank, (chunk, _) in enumerate(ranked_list, start=1):
+            key = (chunk.source, chunk.page, chunk.text)
+            if key in seen:
+                continue
+            seen.add(key)
+            prior = fused.get(key, (chunk, 0.0))[1]
+            fused[key] = (chunk, prior + 1.0 / (rank_constant + rank))
+    ordered = sorted(fused.values(), key=lambda item: item[1], reverse=True)
+    return ordered[:limit]

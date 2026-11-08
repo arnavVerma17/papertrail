@@ -27,7 +27,7 @@ Open [http://localhost:8501](http://localhost:8501). The image includes Tesserac
 
 The Compose port is bound to localhost. For a remote deployment, put Papertrail behind an access-controlled reverse proxy and forward traffic to port 8501; the app itself does not provide user authentication. To use another OCR language in Docker, add its Tesseract language package to the Dockerfile and rebuild.
 
-Upload PDF, DOCX, PPTX, TXT, or Markdown files from the sidebar and click **Add / re-index selected documents**. New files join the current session library; a selected file with the same name replaces its earlier version. Use **×** beside a document to remove it. Updating the library rebuilds its index and clears evaluation labels and answer reviews tied to the previous document set. Choose semantic search, TF-IDF keyword search, or compare both. Semantic search uses `sentence-transformers/all-MiniLM-L6-v2`; it downloads the model the first time the index is built, then runs locally. Choose **Abstractive (local model)** and click **Generate grounded answer** to draft a cited answer with `google/flan-t5-small`; its model weights download on first use. Files are processed in memory for the current app session. For scanned PDFs, turn on **OCR scanned PDFs** before indexing; Tesseract and the selected language data must be installed locally.
+Upload PDF, DOCX, PPTX, TXT, or Markdown files from the sidebar and click **Add / re-index selected documents**. New files join the current session library; a selected file with the same name replaces its earlier version. Use **×** beside a document to remove it. Updating the library rebuilds its index and clears evaluation labels and answer reviews tied to the previous document set. Use **Search within documents** to limit search and research chat to selected papers; the default is all indexed documents. Choose **Hybrid** to combine semantic and TF-IDF rankings with reciprocal rank fusion, or use either method alone or compare both. Hybrid search still returns keyword results if the semantic model is unavailable. Semantic search uses `sentence-transformers/all-MiniLM-L6-v2`; it downloads the model the first time the index is built, then runs locally. Choose **Abstractive (local model)** and click **Generate grounded answer** to draft a cited answer with `google/flan-t5-small`; its model weights download on first use. Files are processed in memory for the current app session. For scanned PDFs, turn on **OCR scanned PDFs** before indexing; Tesseract and the selected language data must be installed locally.
 
 With at least two documents indexed, choose **Compare sources** to balance evidence across sources and draft a cited comparison of supported agreements and differences.
 
@@ -37,8 +37,11 @@ Use **Research chat** below search results for follow-up questions. Each turn re
 
 - PDF extraction with optional OCR; DOCX, PPTX, TXT, and Markdown text extraction
 - Source-aware citations for PDF pages, PowerPoint slides, and document passages
+- Filter search and research chat to selected indexed documents
 - Question-aware passage chunking for numbered Q&A PDFs, with overlap for longer answers
 - Local TF-IDF and sentence embedding retrieval, with no API key required
+- Hybrid reciprocal-rank fusion of keyword and semantic rankings, with TF-IDF fallback
+- Batch evidence matrix for up to 15 research questions, with source-cited CSV export
 - Semantic ranking checks query terms and filters weak matches
 - Side-by-side retrieval comparison
 - Extractive answer drafts with source-location citations and an abstain option
@@ -46,6 +49,7 @@ Use **Research chat** below search results for follow-up questions. Each turn re
 - Cross-source comparison mode that balances evidence across documents and cites supported agreements or differences
 - Session-based research chat with follow-up context and expandable cited passages
 - Retrieval evaluation with Hit@k, Precision@k, Recall@k, MRR, nDCG@k, per-question misses, and CSV results
+- Side-by-side retrieval evaluation for TF-IDF, semantic, and hybrid ranking
 - Hit-rate and recall curves from k=1 to k=10, with downloadable curve data
 - Session-based answer coverage, abstention checks, and manual citation reviews
 - Downloadable and importable CSV evaluation sets with multiple relevant pages per question
@@ -67,6 +71,7 @@ Use **Research chat** below search results for follow-up questions. Each turn re
 3. Expand retrieval evaluation. *(Multi-location CSV labels, ranking metrics, k-depth hit-rate and recall curves, per-question misses, and downloadable results are ready; grow the labeled benchmark with more papers.)*
 4. Polish the portfolio demo and deployment workflow. *(Hosted deployment complete.)*
 5. Add cross-source synthesis with source-balanced evidence. *(First version complete; validate with multiple papers.)*
+6. Add batch literature review tools. *(Evidence matrix is ready; validate on a larger labeled paper set and improve persistent multi-user storage before calling the hosted product production-ready.)*
 
 See [DEMO.md](DEMO.md) for a one-minute product walkthrough, architecture diagram, and presentation notes.
 See [data/evaluation/README.md](data/evaluation/README.md) for the starter benchmark and source PDFs.
