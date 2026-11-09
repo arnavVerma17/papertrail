@@ -1363,7 +1363,10 @@ with st.expander("Evaluate retrieval"):
                             limit=10,
                         ),
                     ))
-                summary_rows, detail_rows, sweep_rows = evaluate_retrieval_cases(cases, strategies, eval_k)
+                source_breakdown = []
+                summary_rows, detail_rows, sweep_rows = evaluate_retrieval_cases(
+                    cases, strategies, eval_k, source_breakdown=source_breakdown
+                )
                 judged_unanswerable = unanswerable_queries & set(st.session_state.answer_outcomes)
                 abstention = None
                 if judged_unanswerable:
@@ -1377,6 +1380,7 @@ with st.expander("Evaluate retrieval"):
                     "summary": summary_rows,
                     "details": detail_rows,
                     "sweep": sweep_rows,
+                    "source_breakdown": source_breakdown,
                     "abstention": abstention,
                 }
             report = st.session_state.evaluation_report
@@ -1385,6 +1389,23 @@ with st.expander("Evaluate retrieval"):
                 if report["summary"]:
                     st.dataframe(report["summary"], hide_index=True, width="stretch")
                     st.caption("Metrics count each unique source location once. nDCG uses binary relevance from your labeled locations.")
+                    if report.get("source_breakdown"):
+                        st.markdown("#### Performance by paper")
+                        st.caption("Each row evaluates only the labeled questions and relevant locations for that paper, so results can be compared without passages from other papers competing for rank.")
+                        st.dataframe(report["source_breakdown"], hide_index=True, width="stretch")
+                        source_report_buffer = io.StringIO(newline="")
+                        source_report_writer = csv.DictWriter(
+                            source_report_buffer,
+                            fieldnames=list(report["source_breakdown"][0]),
+                        )
+                        source_report_writer.writeheader()
+                        source_report_writer.writerows(report["source_breakdown"])
+                        st.download_button(
+                            "Download per-paper scorecard (.csv)",
+                            data=source_report_buffer.getvalue().encode("utf-8"),
+                            file_name="papertrail-per-paper-scorecard.csv",
+                            mime="text/csv",
+                        )
                     st.markdown("#### Retrieval quality as result depth changes")
                     retrieval_names = list(dict.fromkeys(row["Retrieval"] for row in report["sweep"]))
                     for metric_name, chart_label in (("Hit rate", "Hit rate"), ("Recall", "Recall")):

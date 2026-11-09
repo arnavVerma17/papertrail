@@ -160,9 +160,13 @@ def score_query_metrics(
 
 
 def evaluate_retrieval_cases(
-    cases, strategies, k: int, max_k: int = 10
+    cases, strategies, k: int, max_k: int = 10, source_breakdown: list[dict[str, object]] | None = None
 ) -> tuple[list[dict[str, object]], list[dict[str, object]], list[dict[str, object]]]:
-    """Return summary, per-query, and depth-curve metrics for answerable labels."""
+    """Return summary, per-query, and depth-curve metrics for answerable labels.
+
+    When supplied, ``source_breakdown`` is filled with per-paper metrics using the
+    same retrieval results, without running the retrieval strategies a second time.
+    """
     if k < 1:
         raise ValueError("Evaluation k must be at least 1.")
     if max_k < k:
@@ -178,6 +182,7 @@ def evaluate_retrieval_cases(
     for strategy_name, retrieve in strategies:
         strategy_rows = []
         sweep_metrics = {depth: [] for depth in range(1, max_k + 1)}
+        source_metrics: dict[str, list[dict[str, float]]] = {}
         for query, query_cases in query_groups.items():
             results = retrieve(query)
             metrics = score_query_metrics(results, query_cases, k)
@@ -210,6 +215,15 @@ def evaluate_retrieval_cases(
             }
             detail_rows.append(row)
             strategy_rows.append(metrics)
+            labeled_sources = {
+                case.source for case in query_cases if case.source and case.page is not None
+            }
+            for source in labeled_sources:
+                source_cases = [case for case in query_cases if case.source == source]
+                source_results = [result for result in results if result[0].source == source]
+                source_metrics.setdefault(source, []).append(
+                    score_query_metrics(source_results, source_cases, k)
+                )
         if strategy_rows:
             summary_rows.append({
                 "Retrieval": strategy_name,
@@ -227,4 +241,16 @@ def evaluate_retrieval_cases(
                     "Hit rate": sum(row["hit"] for row in depth_rows) / len(depth_rows),
                     "Recall": sum(row["recall"] for row in depth_rows) / len(depth_rows),
                 })
+            if source_breakdown is not None:
+                for source, rows in sorted(source_metrics.items(), key=lambda item: item[0].casefold()):
+                    source_breakdown.append({
+                        "Source": source,
+                        "Retrieval": strategy_name,
+                        "Hit@k": sum(row["hit"] for row in rows) / len(rows),
+                        "Precision@k": sum(row["precision"] for row in rows) / len(rows),
+                        "Recall@k": sum(row["recall"] for row in rows) / len(rows),
+                        "MRR": sum(row["mrr"] for row in rows) / len(rows),
+                        "nDCG@k": sum(row["ndcg"] for row in rows) / len(rows),
+                        "Question-source pairs": len(rows),
+                    })
     return summary_rows, detail_rows, sweep_rows

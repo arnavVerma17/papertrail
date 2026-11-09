@@ -50,6 +50,7 @@ Use **Research chat** below search results for follow-up questions. Each turn re
 - Session-based research chat with follow-up context and expandable cited passages
 - Retrieval evaluation with Hit@k, Precision@k, Recall@k, MRR, nDCG@k, per-question misses, and CSV results
 - Side-by-side retrieval evaluation for TF-IDF, semantic, and hybrid ranking
+- Per-paper retrieval scorecards with downloadable Hit@k, Precision@k, Recall@k, MRR, and nDCG@k
 - Hit-rate and recall curves from k=1 to k=10, with downloadable curve data
 - Session-based answer coverage, abstention checks, and manual citation reviews
 - Downloadable and importable CSV evaluation sets with multiple relevant pages per question
@@ -68,7 +69,7 @@ Use **Research chat** below search results for follow-up questions. Each turn re
 
 1. Add semantic retrieval with sentence embeddings and compare it against TF-IDF. *(Complete)*
 2. Add abstractive answer generation from retrieved passages with citations and abstention. *(First local version complete; review outputs against cited sources.)*
-3. Expand retrieval evaluation. *(Multi-location CSV labels, ranking metrics, k-depth hit-rate and recall curves, per-question misses, and downloadable results are ready; grow the labeled benchmark with more papers.)*
+3. Expand retrieval evaluation. *(Multi-location CSV labels, ranking metrics, k-depth hit-rate and recall curves, per-question misses, downloadable results, and per-paper scorecards are ready; grow the labeled benchmark with more papers.)*
 4. Polish the portfolio demo and deployment workflow. *(Hosted deployment complete.)*
 5. Add cross-source synthesis with source-balanced evidence. *(First version complete; validate with multiple papers.)*
 6. Add batch literature review tools. *(Evidence matrix is ready; validate on a larger labeled paper set and improve persistent multi-user storage before calling the hosted product production-ready.)*

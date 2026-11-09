@@ -14,3 +14,5 @@ Download these papers from arXiv and rename the files exactly as shown before up
 The PDFs are not included in this repository. In Papertrail, upload and index both files, then import `transformer_starter.csv` in **Evaluate retrieval**. The false-answer rows intentionally have blank source and page fields.
 
 These are starter labels for comparing retrieval rankings. Review the cited pages and adjust any labels if the arXiv PDF edition or page extraction differs.
+
+The **Evaluate retrieval** panel also reports scores by paper. Each scorecard row uses the answerable questions labeled for that source and ranks passages within that source, helping distinguish a generally weak retrieval method from one that struggles with a particular paper. The scorecard is diagnostic and does not replace the overall multi-paper metrics.
