@@ -23,20 +23,28 @@ Install Docker Desktop, then run:
 docker compose up --build -d
 ```
 
-Open [http://localhost:8501](http://localhost:8501). The image includes Tesseract with English language data for optional OCR. A named volume keeps downloaded model files between container rebuilds. The first semantic index or generated answer downloads its model. Stop the app with `docker compose down`; uploaded documents remain in memory for the app session and are not saved in the volume. Use **Workspace backup** to download a ZIP that you can restore in a later session. Papertrail validates and previews a selected backup's documents, size, evaluation questions, reviews, and notebook collections before enabling restore. With an existing library, restoration can merge documents and compatible review data; a document with a matching filename is replaced by the backup copy, and labels tied to changed file contents are cleared.
+Open [http://localhost:8501](http://localhost:8501). The image includes Tesseract with English language data for optional OCR. A named volume keeps downloaded model files between Docker container rebuilds. The first semantic index or generated answer downloads its model. Stop the app with `docker compose down`; uploaded documents remain in memory for the app session and are not saved in the volume. Use **Workspace backup** to download a ZIP that you can restore in a later session. Papertrail validates and previews a selected backup's documents, size, evaluation questions, reviews, citation metadata, and notebook collections before enabling restore. With an existing library, restoration can merge documents and compatible review data; a document with a matching filename is replaced by the backup copy, and labels tied to changed file contents are cleared.
 
-The Compose port is bound to localhost. For a remote deployment, put Papertrail behind an access-controlled reverse proxy and forward traffic to port 8501; the app itself does not provide user authentication. To use another OCR language in Docker, add its Tesseract language package to the Dockerfile and rebuild.
+The Compose port is bound to localhost. Optional OIDC sign-in can restrict access to an explicit email allowlist; see `.streamlit/secrets.toml.example`. Without an `[auth]` block, the app remains open for the public demo. Authentication does not make research data persistent: documents and notebook state remain in the current Streamlit session, so configure a persistent storage service before using it as a multi-user workspace. To use another OCR language in Docker, add its Tesseract language package to the Dockerfile and rebuild.
+
+### Configure optional sign-in
+
+1. Create an OIDC client with your identity provider and add the app's absolute callback URL (`<app-url>/oauth2callback`) to its allowed redirect URLs. For local use, the callback is `http://localhost:8501/oauth2callback`.
+2. Copy `.streamlit/secrets.toml.example` to `.streamlit/secrets.toml`. Replace the OAuth client values, generate a long random `cookie_secret`, and list the email addresses allowed to use Papertrail.
+3. For Streamlit Community Cloud, paste the same TOML settings into the app's **Settings → Secrets** panel. Update `redirect_uri` to the deployed app URL and register that exact URL with the identity provider.
+4. Restart or redeploy. When an `[auth]` section exists, Papertrail requires sign-in and rejects accounts not in `allowed_emails`. Keep real secrets out of Git; `.streamlit/secrets.toml` is ignored by `.gitignore`.
 
 Upload PDF, DOCX, PPTX, TXT, or Markdown files from the sidebar and click **Add / re-index selected documents**. New files join the current session library; a selected file with the same name replaces its earlier version. Use **×** beside a document to remove it. Updating the library rebuilds its index and clears evaluation labels and answer reviews tied to the previous document set. Use **Search within documents** to limit search and research chat to selected papers; the default is all indexed documents. Choose **Hybrid** to combine semantic and TF-IDF rankings with reciprocal rank fusion, or use either method alone or compare both. Hybrid search still returns keyword results if the semantic model is unavailable. Semantic search uses `sentence-transformers/all-MiniLM-L6-v2`; it downloads the model the first time the index is built, then runs locally. Choose **Abstractive (local model)** and click **Generate grounded answer** to draft a cited answer with `google/flan-t5-small`; its model weights download on first use. Files are processed in memory for the current app session. For scanned PDFs, turn on **OCR scanned PDFs** before indexing; Tesseract and the selected language data must be installed locally.
 
 With at least two documents indexed, choose **Compare sources** to balance evidence across sources and draft a cited comparison of supported agreements and differences.
 
-Use **Research chat** below search results for follow-up questions. Each turn retrieves passages from the current library, keeps recent conversation context for references such as “what about its limitations?”, and shows the cited source passages under the reply. Chat stays in the current browser session and clears when the indexed library changes. Save a useful cited reply to the research notebook to keep its question, answer, and source excerpts in your workspace backup and Markdown export. Organize notebook findings into collections such as a paper or project, then search by text or filter by collection and tags such as `methods` and `limitations`.
+Use **Research chat** below search results for follow-up questions. Each turn retrieves passages from the current library, keeps recent conversation context for references such as “what about its limitations?”, and shows the cited source passages under the reply. Chat stays in the current browser session and clears when the indexed library changes. Save a useful cited reply to the research notebook to keep its question, answer, and source excerpts in your workspace backup and Markdown export. Organize notebook findings into collections such as a paper or project, then search by text or filter by collection and tags such as `methods` and `limitations`. In **Citation manager**, enter paper metadata once and export references to BibTeX; the metadata also travels in workspace backups.
 
 ## Current features
 
 - PDF extraction with optional OCR; DOCX, PPTX, TXT, and Markdown text extraction
 - Source-aware citations for PDF pages, PowerPoint slides, and document passages
+- Editable bibliographic metadata and portable BibTeX export
 - Filter search and research chat to selected indexed documents
 - Question-aware passage chunking for numbered Q&A PDFs, with overlap for longer answers
 - Local TF-IDF and sentence embedding retrieval, with no API key required
@@ -57,9 +65,11 @@ Use **Research chat** below search results for follow-up questions. Each turn re
 - Starter retrieval benchmark with labeled answerable and unanswerable questions for two NLP papers
 - Manual supported/unsupported answer reviews summarized in-session
 - Native, branded light and dark themes
+- Optional OIDC sign-in with an explicit email allowlist
 - Batched search form and guided empty-library experience
 - Add, replace, and remove documents in the current session library
 - Download and restore a portable ZIP backup of documents, evaluation labels, answer reviews, and notebook findings
+- Preserve bibliographic metadata in workspace backups
 - Preview and validate workspace backup contents before restoring
 - Organize notebook findings into collections; search and filter by text and tags, preserved in Markdown and workspace backups
 - Optional OCR for scanned pages through the local Tesseract installation
@@ -72,7 +82,8 @@ Use **Research chat** below search results for follow-up questions. Each turn re
 3. Expand retrieval evaluation. *(Multi-location CSV labels, ranking metrics, k-depth hit-rate and recall curves, per-question misses, downloadable results, and per-paper scorecards are ready; grow the labeled benchmark with more papers.)*
 4. Polish the portfolio demo and deployment workflow. *(Hosted deployment complete.)*
 5. Add cross-source synthesis with source-balanced evidence. *(First version complete; validate with multiple papers.)*
-6. Add batch literature review tools. *(Evidence matrix is ready; validate on a larger labeled paper set and improve persistent multi-user storage before calling the hosted product production-ready.)*
+6. Add batch literature review tools. *(Evidence matrix and cited answer drafts are ready; validate on a larger labeled paper set.)*
+7. Prepare hosted multi-user use. *(Optional OIDC sign-in and email allowlisting are ready; persistent storage is still required before accounts can keep separate workspaces across sessions.)*
 
 See [DEMO.md](DEMO.md) for a one-minute product walkthrough, architecture diagram, and presentation notes.
 See [data/evaluation/README.md](data/evaluation/README.md) for the starter benchmark and source PDFs.

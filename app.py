@@ -1,5 +1,6 @@
 import csv
 from collections import Counter
+from collections.abc import Mapping
 import hashlib
 import io
 from pathlib import Path
@@ -31,6 +32,11 @@ from research_assistant.notebook import (
     parse_tags,
     render_notebook_markdown,
 )
+from research_assistant.references import (
+    ENTRY_TYPES,
+    build_bibtex_export,
+    validate_reference_metadata,
+)
 from research_assistant.workspace import (
     MAX_WORKSPACE_BYTES,
     MAX_WORKSPACE_DOCUMENTS,
@@ -42,6 +48,58 @@ from research_assistant.workspace import (
 
 
 st.set_page_config(page_title="Papertrail | Research workspace", page_icon=":material/menu_book:", layout="wide")
+
+try:
+    auth_config = st.secrets.get("auth")
+    access_config = st.secrets.get("papertrail_access", {})
+except Exception as error:
+    st.error(f"Could not read the authentication settings: {error}")
+    st.stop()
+
+auth_required = auth_config is not None
+auth_providers = (
+    [
+        key for key, value in auth_config.items()
+        if key not in {"redirect_uri", "cookie_secret", "expose_tokens"}
+        and isinstance(value, Mapping)
+    ]
+    if auth_required
+    else []
+)
+allowed_emails = {
+    str(email).strip().casefold()
+    for email in access_config.get("allowed_emails", [])
+    if isinstance(email, str) and email.strip()
+} if isinstance(access_config, Mapping) else set()
+
+if auth_required:
+    if not auth_providers or not allowed_emails:
+        st.error(
+            "Sign-in is enabled, but no provider or allowed email address is configured. "
+            "Add an OIDC provider under [auth.<provider>] and an allowed_emails list under [papertrail_access]."
+        )
+        st.stop()
+    if not st.user.is_logged_in:
+        st.title("Sign in to Papertrail")
+        st.write("Use an approved account to open this research workspace.")
+        for provider in auth_providers:
+            label = provider.replace("_", " ").title()
+            if st.button(f"Continue with {label}", type="primary", width="stretch", key=f"login_{provider}"):
+                st.login(provider)
+        st.stop()
+    signed_in_email = str(st.user.get("email", "")).strip().casefold()
+    if not signed_in_email or signed_in_email not in allowed_emails:
+        st.title("This account does not have access")
+        st.error("Sign in with an email listed in the Papertrail access settings.")
+        if st.button("Sign out", type="primary"):
+            st.logout()
+        st.stop()
+
+    previous_email = st.session_state.get("_papertrail_authenticated_email")
+    if previous_email and previous_email != signed_in_email:
+        for session_key in list(st.session_state.keys()):
+            del st.session_state[session_key]
+    st.session_state["_papertrail_authenticated_email"] = signed_in_email
 
 if "chunks" not in st.session_state:
     st.session_state.chunks = []
@@ -70,6 +128,8 @@ if "document_files" not in st.session_state:
     st.session_state.document_files = {}
 if "document_extraction_settings" not in st.session_state:
     st.session_state.document_extraction_settings = {}
+if "source_metadata" not in st.session_state:
+    st.session_state.source_metadata = {}
 if "saved_findings" not in st.session_state:
     st.session_state.saved_findings = []
 if "research_chat" not in st.session_state:
@@ -105,12 +165,18 @@ def get_answer_generator():
 def rebuild_library_index():
     """Rebuild the in-session chunk and embedding indexes after document changes."""
     st.session_state.processed_names = list(st.session_state.document_chunks)
+    current_names = {name.casefold() for name in st.session_state.processed_names}
+    st.session_state.source_metadata = {
+        name: metadata for name, metadata in st.session_state.source_metadata.items()
+        if name.casefold() in current_names
+    }
     st.session_state.chunks = [
         chunk
         for document_chunks in st.session_state.document_chunks.values()
         for chunk in document_chunks
     ]
     st.session_state.pop("search_source_filter", None)
+    st.session_state.pop("reference_source_selector", None)
     if "active_search" in st.session_state:
         st.session_state.active_search["sources"] = list(st.session_state.processed_names)
     st.session_state.index_version += 1
@@ -132,6 +198,10 @@ def rebuild_library_index():
 with st.sidebar:
     st.title("Papertrail")
     st.caption("Your source-grounded research library")
+    if auth_required:
+        st.caption(f"Signed in as {signed_in_email}")
+        if st.button("Sign out", width="stretch"):
+            st.logout()
     st.divider()
     with st.expander("Add research documents", expanded=not bool(st.session_state.processed_names)):
         uploads = st.file_uploader(
@@ -208,6 +278,7 @@ with st.sidebar:
                         st.session_state.document_chunks.pop(name, None)
                         st.session_state.document_files.pop(name, None)
                         st.session_state.document_extraction_settings.pop(name, None)
+                        st.session_state.source_metadata.pop(name, None)
                         rebuild_library_index()
                     st.session_state.library_notice = f"Removed {name} from this session's library."
                     st.rerun()
@@ -215,7 +286,7 @@ with st.sidebar:
         st.caption("No documents indexed yet.")
 
     with st.expander("Workspace backup", expanded=False):
-        st.caption("Save your source files, evaluation labels, answer reviews, and research notebook together. Restoring rebuilds the index and clears the current research chat.")
+        st.caption("Save your source files, citation details, evaluation labels, answer reviews, and research notebook together. Restoring rebuilds the index and clears the current research chat.")
         if st.session_state.document_files:
             try:
                 workspace_archive = build_workspace_archive(
@@ -224,6 +295,7 @@ with st.sidebar:
                     st.session_state.answer_reviews,
                     st.session_state.document_extraction_settings,
                     st.session_state.saved_findings,
+                    st.session_state.source_metadata,
                 )
             except ValueError as error:
                 st.warning(str(error))
@@ -272,7 +344,8 @@ with st.sidebar:
                     f"Backup preview · {len(workspace_preview.documents)} documents · {total_mb:.2f} MB · "
                     f"{workspace_preview.evaluation_questions} evaluation questions · "
                     f"{workspace_preview.answer_reviews} answer reviews · "
-                    f"{workspace_preview.saved_findings} notebook findings"
+                    f"{workspace_preview.saved_findings} notebook findings · "
+                    f"{workspace_preview.references} references"
                 )
                 if workspace_preview.collections:
                     st.caption("Notebook collections · " + ", ".join(workspace_preview.collections))
@@ -313,6 +386,7 @@ with st.sidebar:
                 existing_cases = list(st.session_state.evaluation_cases)
                 existing_reviews = dict(st.session_state.answer_reviews)
                 existing_findings = list(st.session_state.saved_findings)
+                existing_source_metadata = dict(st.session_state.source_metadata)
                 replaced_source_names = set()
                 if merging:
                     for incoming_name, incoming_bytes in bundle.document_files.items():
@@ -347,9 +421,19 @@ with st.sidebar:
                     restored_settings = merge_named_documents(
                         existing_extraction_settings, bundle.extraction_settings
                     )
+                    restored_source_metadata = dict(existing_source_metadata)
+                    for replaced_name in replaced_source_names:
+                        restored_source_metadata = {
+                            name: metadata for name, metadata in restored_source_metadata.items()
+                            if name.casefold() != replaced_name
+                        }
+                    restored_source_metadata = merge_named_documents(
+                        restored_source_metadata, bundle.source_metadata
+                    )
                 else:
                     restored_files = bundle.document_files
                     restored_settings = bundle.extraction_settings
+                    restored_source_metadata = bundle.source_metadata
 
                 if len(restored_files) > MAX_WORKSPACE_DOCUMENTS:
                     raise ValueError(
@@ -380,6 +464,7 @@ with st.sidebar:
 
                 st.session_state.document_files = restored_files
                 st.session_state.document_extraction_settings = restored_settings
+                st.session_state.source_metadata = restored_source_metadata
                 st.session_state.document_chunks = restored_chunks
                 index_message = rebuild_library_index()
                 indexed_locations = {(chunk.source, chunk.page) for chunk in st.session_state.chunks}
@@ -1210,6 +1295,108 @@ if st.session_state.saved_findings:
                     st.rerun()
 else:
     st.info("Save a supported answer or cited chat reply to start your notebook.")
+
+with st.expander("Citation manager · BibTeX export", expanded=False):
+    st.caption("Add bibliographic details to indexed sources. Saved reference metadata is included in workspace backups.")
+    if not st.session_state.processed_names:
+        st.info("Index a document first to add its citation details.")
+    else:
+        selected_reference_source = st.selectbox(
+            "Source document",
+            st.session_state.processed_names,
+            key="reference_source_selector",
+        )
+        current_reference = st.session_state.source_metadata.get(selected_reference_source, {})
+        reference_form_id = hashlib.sha1(
+            f"{selected_reference_source}:{st.session_state.index_version}".encode("utf-8")
+        ).hexdigest()[:12]
+        with st.form(f"reference_form_{reference_form_id}"):
+            reference_title = st.text_input(
+                "Title",
+                value=current_reference.get("title", ""),
+                max_chars=1_000,
+                key=f"reference_title_{reference_form_id}",
+            )
+            reference_authors = st.text_input(
+                "Authors (BibTeX format, separated by ‘and’)",
+                value=current_reference.get("authors", ""),
+                max_chars=2_000,
+                key=f"reference_authors_{reference_form_id}",
+            )
+            citation_type = current_reference.get("entry_type", "misc")
+            reference_type = st.selectbox(
+                "Reference type",
+                sorted(ENTRY_TYPES),
+                index=sorted(ENTRY_TYPES).index(citation_type) if citation_type in ENTRY_TYPES else sorted(ENTRY_TYPES).index("misc"),
+                key=f"reference_type_{reference_form_id}",
+            )
+            ref_col1, ref_col2 = st.columns(2)
+            with ref_col1:
+                reference_year = st.text_input(
+                    "Year",
+                    value=current_reference.get("year", ""),
+                    max_chars=10,
+                    key=f"reference_year_{reference_form_id}",
+                )
+                reference_venue = st.text_input(
+                    "Journal or conference",
+                    value=current_reference.get("venue", ""),
+                    max_chars=1_000,
+                    key=f"reference_venue_{reference_form_id}",
+                )
+            with ref_col2:
+                reference_doi = st.text_input(
+                    "DOI",
+                    value=current_reference.get("doi", ""),
+                    max_chars=250,
+                    key=f"reference_doi_{reference_form_id}",
+                )
+                reference_url = st.text_input(
+                    "URL",
+                    value=current_reference.get("url", ""),
+                    max_chars=2_000,
+                    key=f"reference_url_{reference_form_id}",
+                )
+            reference_key = st.text_input(
+                "Citation key (optional)",
+                value=current_reference.get("citation_key", ""),
+                max_chars=100,
+                key=f"reference_key_{reference_form_id}",
+                help="Leave blank to generate a key from author, year, and title.",
+            )
+            save_reference = st.form_submit_button("Save reference details")
+        if save_reference:
+            try:
+                st.session_state.source_metadata[selected_reference_source] = validate_reference_metadata({
+                    "title": reference_title,
+                    "authors": reference_authors,
+                    "entry_type": reference_type,
+                    "year": reference_year,
+                    "venue": reference_venue,
+                    "doi": reference_doi,
+                    "url": reference_url,
+                    "citation_key": reference_key,
+                })
+                st.success(f"Saved citation details for {selected_reference_source}.")
+            except ValueError as error:
+                st.error(f"Could not save reference details: {error}")
+
+        bibtex_text, missing_reference_titles = build_bibtex_export(
+            st.session_state.processed_names,
+            st.session_state.source_metadata,
+        )
+        if bibtex_text:
+            st.download_button(
+                "Download BibTeX references (.bib)",
+                data=bibtex_text.encode("utf-8"),
+                file_name="papertrail-references.bib",
+                mime="application/x-bibtex",
+                width="stretch",
+            )
+        else:
+            st.info("Add a title to at least one source to export a citation.")
+        if missing_reference_titles:
+            st.caption("Add titles to include these sources in the export: " + ", ".join(missing_reference_titles))
 
 with st.expander("Evaluate retrieval"):
     st.caption("Label a relevant source location for each query. Locations are PDF pages, PowerPoint slides, or numbered document passages; labels stay in this app session.")

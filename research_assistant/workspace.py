@@ -1,6 +1,6 @@
 """Portable, validated workspace backup archives."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import hashlib
 from io import BytesIO
 import json
@@ -14,6 +14,7 @@ from .evaluation import (
     serialize_evaluation_cases,
 )
 from .notebook import validate_saved_findings
+from .references import validate_reference_metadata
 
 
 WORKSPACE_FORMAT = "papertrail-workspace"
@@ -44,6 +45,7 @@ class WorkspaceBundle:
     answer_reviews: dict[str, str]
     extraction_settings: dict[str, dict[str, object]]
     saved_findings: list[dict[str, object]]
+    source_metadata: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -54,6 +56,7 @@ class WorkspacePreview:
     answer_reviews: int
     saved_findings: int
     collections: list[str]
+    references: int = 0
 
 
 def _safe_filename(filename: str) -> str:
@@ -73,6 +76,7 @@ def build_workspace_archive(
     answer_reviews: dict[str, str],
     extraction_settings: dict[str, dict[str, object]] | None = None,
     saved_findings: list[dict[str, object]] | None = None,
+    source_metadata: dict[str, dict[str, str]] | None = None,
 ) -> bytes:
     """Create an in-memory ZIP containing documents and portable review data."""
     if not document_files:
@@ -96,6 +100,13 @@ def build_workspace_archive(
         normalized_files.append((name, contents))
 
     manifest_documents = []
+    canonical_names = {name.casefold(): name for name, _ in normalized_files}
+    normalized_metadata = {}
+    for source, metadata in (source_metadata or {}).items():
+        canonical_source = canonical_names.get(source.casefold()) if isinstance(source, str) else None
+        if canonical_source is None:
+            raise ValueError(f"Reference metadata has no matching workspace document: {source}.")
+        normalized_metadata[canonical_source] = validate_reference_metadata(metadata)
     archive_stream = BytesIO()
     with zipfile.ZipFile(archive_stream, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
         for index, (name, contents) in enumerate(normalized_files, start=1):
@@ -122,6 +133,7 @@ def build_workspace_archive(
                 if review in {"Supported", "Unsupported"}
             },
             "saved_findings": validate_saved_findings(saved_findings or []),
+            "source_metadata": normalized_metadata,
         }
         archive.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
 
@@ -236,6 +248,15 @@ def load_workspace_archive(archive_bytes: bytes) -> WorkspaceBundle:
             and review in {"Supported", "Unsupported"}
         }
         saved_findings = validate_saved_findings(manifest.get("saved_findings", []))
+        raw_source_metadata = manifest.get("source_metadata", {})
+        if not isinstance(raw_source_metadata, dict):
+            raise ValueError("Workspace reference metadata is invalid.")
+        source_names = {name.casefold(): name for name in document_files}
+        source_metadata = {}
+        for source, metadata in raw_source_metadata.items():
+            if not isinstance(source, str) or source.casefold() not in source_names:
+                raise ValueError("Workspace reference metadata points to a missing document.")
+            source_metadata[source_names[source.casefold()]] = validate_reference_metadata(metadata)
 
     return WorkspaceBundle(
         document_files,
@@ -243,6 +264,7 @@ def load_workspace_archive(archive_bytes: bytes) -> WorkspaceBundle:
         answer_reviews,
         extraction_settings,
         saved_findings,
+        source_metadata,
     )
 
 
@@ -262,5 +284,6 @@ def preview_workspace_archive(archive_bytes: bytes) -> WorkspacePreview:
         evaluation_questions=len(group_evaluation_cases(bundle.evaluation_cases)),
         answer_reviews=len(bundle.answer_reviews),
         saved_findings=len(bundle.saved_findings),
+        references=len(bundle.source_metadata),
         collections=collections,
     )
