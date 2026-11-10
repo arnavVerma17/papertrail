@@ -38,13 +38,14 @@ Upload PDF, DOCX, PPTX, TXT, or Markdown files from the sidebar and click **Add 
 
 With at least two documents indexed, choose **Compare sources** to balance evidence across sources and draft a cited comparison of supported agreements and differences.
 
-Use **Research chat** below search results for follow-up questions. Each turn retrieves passages from the current library, keeps recent conversation context for references such as “what about its limitations?”, and shows the cited source passages under the reply. Chat stays in the current browser session and clears when the indexed library changes. Save a useful cited reply to the research notebook to keep its question, answer, and source excerpts in your workspace backup and Markdown export. Organize notebook findings into collections such as a paper or project, then search by text or filter by collection and tags such as `methods` and `limitations`. In **Citation manager**, enter paper metadata once and export references to BibTeX; the metadata also travels in workspace backups.
+Use **Research chat** below search results for follow-up questions. Each turn retrieves passages from the current library, keeps recent conversation context for references such as “what about its limitations?”, and shows the cited source passages under the reply. Chat stays in the current browser session and clears when the indexed library changes. Save a useful cited reply to the research notebook to keep its question, answer, and source excerpts in your workspace backup and Markdown export. Organize notebook findings into collections such as a paper or project, then search by text or filter by collection and tags such as `methods` and `limitations`. In **Citation manager**, enter a DOI to look up public metadata from the [Crossref REST API](https://www.crossref.org/documentation/retrieve-metadata/rest-api/), review and save the returned fields, then export references to BibTeX. The lookup sends the DOI, not document contents, to Crossref; documents remain in Papertrail. The metadata also travels in workspace backups.
 
 ## Current features
 
 - PDF extraction with optional OCR; DOCX, PPTX, TXT, and Markdown text extraction
 - Source-aware citations for PDF pages, PowerPoint slides, and document passages
 - Editable bibliographic metadata and portable BibTeX export
+- DOI-based metadata lookup from Crossref, with manual correction and save
 - Filter search and research chat to selected indexed documents
 - Question-aware passage chunking for numbered Q&A PDFs, with overlap for longer answers
 - Local TF-IDF and sentence embedding retrieval, with no API key required

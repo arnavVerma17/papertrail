@@ -19,7 +19,7 @@ Papertrail is a source-first research workspace for searching PDFs, Word and Pow
 7. Save a useful answer to the **Research notebook**, assign a collection and tags, search or filter saved findings, add notes, and export the notebook as Markdown.
 8. Continue the inquiry in **Research chat**: ask a follow-up such as “What limitations do the authors mention?”, expand the citations to check the evidence, and save a useful reply to the research notebook.
 9. Open **Batch evidence matrix**, enter up to 15 research questions on separate lines, and export ranked passages with source locations as CSV. Optionally draft cited answers for up to five questions and download the Markdown report; inspect its source excerpts.
-10. Open **Citation manager**, add the paper's title, authors, year, and DOI, then export the references as BibTeX. Download a workspace backup to verify the metadata is preserved.
+10. Open **Citation manager**, enter a paper DOI and look up its metadata from Crossref. Review and save the fields, export the references as BibTeX, then download a workspace backup to verify the metadata is preserved.
 
 ## What to emphasize
 

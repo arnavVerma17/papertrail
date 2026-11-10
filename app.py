@@ -37,6 +37,7 @@ from research_assistant.references import (
     build_bibtex_export,
     validate_reference_metadata,
 )
+from research_assistant.crossref import lookup_crossref_doi
 from research_assistant.workspace import (
     MAX_WORKSPACE_BYTES,
     MAX_WORKSPACE_DOCUMENTS,
@@ -160,6 +161,38 @@ def get_embedding_model():
 @st.cache_resource(show_spinner=False)
 def get_answer_generator():
     return load_generator()
+
+
+@st.cache_data(ttl=86_400, max_entries=256, show_spinner=False)
+def get_crossref_reference(doi: str):
+    return lookup_crossref_doi(doi)
+
+
+def lookup_reference_from_crossref(source: str, form_id: str):
+    """Prefill citation widgets from Crossref before the app reruns."""
+    doi_key = f"reference_doi_{form_id}"
+    try:
+        fetched = get_crossref_reference(st.session_state.get(doi_key, ""))
+        field_to_widget = {
+            "citation_key": f"reference_key_{form_id}",
+            "entry_type": f"reference_type_{form_id}",
+            "title": f"reference_title_{form_id}",
+            "authors": f"reference_authors_{form_id}",
+            "year": f"reference_year_{form_id}",
+            "venue": f"reference_venue_{form_id}",
+            "doi": doi_key,
+            "url": f"reference_url_{form_id}",
+        }
+        saved = st.session_state.source_metadata.get(source, {})
+        for field, widget_key in field_to_widget.items():
+            current_value = st.session_state.get(widget_key, saved.get(field, ""))
+            st.session_state[widget_key] = fetched.get(field) or current_value
+        st.session_state.reference_lookup_notice = (
+            f"Loaded citation details from Crossref for {fetched.get('doi', 'this DOI')}. "
+            "Review the fields and save them when they look right."
+        )
+    except ValueError as error:
+        st.session_state.reference_lookup_notice = str(error)
 
 
 def rebuild_library_index():
@@ -1298,6 +1331,7 @@ else:
 
 with st.expander("Citation manager · BibTeX export", expanded=False):
     st.caption("Add bibliographic details to indexed sources. Saved reference metadata is included in workspace backups.")
+    st.caption("DOI lookup sends the DOI, not your document or its contents, to Crossref's public metadata API.")
     if not st.session_state.processed_names:
         st.info("Index a document first to add its citation details.")
     else:
@@ -1364,7 +1398,26 @@ with st.expander("Citation manager · BibTeX export", expanded=False):
                 key=f"reference_key_{reference_form_id}",
                 help="Leave blank to generate a key from author, year, and title.",
             )
-            save_reference = st.form_submit_button("Save reference details")
+            lookup_col, save_col = st.columns(2)
+            with lookup_col:
+                st.form_submit_button(
+                    "Look up DOI",
+                    on_click=lookup_reference_from_crossref,
+                    args=(selected_reference_source, reference_form_id),
+                    width="stretch",
+                )
+            with save_col:
+                save_reference = st.form_submit_button(
+                    "Save reference details",
+                    type="primary",
+                    width="stretch",
+                )
+        lookup_notice = st.session_state.pop("reference_lookup_notice", "")
+        if lookup_notice:
+            if lookup_notice.startswith("Loaded citation details"):
+                st.success(lookup_notice)
+            else:
+                st.warning(lookup_notice)
         if save_reference:
             try:
                 st.session_state.source_metadata[selected_reference_source] = validate_reference_metadata({
