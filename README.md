@@ -23,9 +23,9 @@ Install Docker Desktop, then run:
 docker compose up --build -d
 ```
 
-Open [http://localhost:8501](http://localhost:8501). The image includes Tesseract with English language data for optional OCR. A named volume keeps downloaded model files between Docker container rebuilds. The first semantic index or generated answer downloads its model. Stop the app with `docker compose down`; uploaded documents remain in memory for the app session and are not saved in the volume. Use **Workspace backup** to download a ZIP that you can restore in a later session. Papertrail validates and previews a selected backup's documents, size, evaluation questions, reviews, citation metadata, and notebook collections before enabling restore. With an existing library, restoration can merge documents and compatible review data; a document with a matching filename is replaced by the backup copy, and labels tied to changed file contents are cleared.
+Open [http://localhost:8501](http://localhost:8501). The image includes Tesseract with English language data for optional OCR. A named volume keeps downloaded model files between Docker container rebuilds. The first semantic index or generated answer downloads its model. Uploaded documents and notebook state stay in the current Streamlit session unless private cloud storage is configured. Use **Workspace backup** to download a portable ZIP; Papertrail validates and previews documents, size, evaluation questions, reviews, citation metadata, and notebook collections before enabling restore. With an existing library, restoration can merge documents and compatible review data; a document with a matching filename is replaced by the backup copy, and labels tied to changed file contents are cleared.
 
-The Compose port is bound to localhost. Optional OIDC sign-in can restrict access to an explicit email allowlist; see `.streamlit/secrets.toml.example`. Without an `[auth]` block, the app remains open for the public demo. Authentication does not make research data persistent: documents and notebook state remain in the current Streamlit session, so configure a persistent storage service before using it as a multi-user workspace. To use another OCR language in Docker, add its Tesseract language package to the Dockerfile and rebuild.
+The Compose port is bound to localhost. Optional OIDC sign-in can restrict access to an explicit email allowlist; see `.streamlit/secrets.toml.example`. Without an `[auth]` block, the app remains open for the public demo. To keep account-specific work across sessions, also configure a private Supabase Storage bucket as described below. To use another OCR language in Docker, add its Tesseract language package to the Dockerfile and rebuild.
 
 ### Configure optional sign-in
 
@@ -33,6 +33,15 @@ The Compose port is bound to localhost. Optional OIDC sign-in can restrict acces
 2. Copy `.streamlit/secrets.toml.example` to `.streamlit/secrets.toml`. Replace the OAuth client values, generate a long random `cookie_secret`, and list the email addresses allowed to use Papertrail.
 3. For Streamlit Community Cloud, paste the same TOML settings into the app's **Settings → Secrets** panel. Update `redirect_uri` to the deployed app URL and register that exact URL with the identity provider.
 4. Restart or redeploy. When an `[auth]` section exists, Papertrail requires sign-in and rejects accounts not in `allowed_emails`. Keep real secrets out of Git; `.streamlit/secrets.toml` is ignored by `.gitignore`.
+
+### Enable persistent private workspaces
+
+1. In Supabase, create a Storage bucket named `papertrail-workspaces` and keep it **private**. Set its maximum file size high enough for your workspace ZIPs, up to Papertrail's 100 MB backup limit.
+2. Add a `[workspace_storage]` section to local secrets or the Streamlit Cloud **Settings → Secrets** panel with your Supabase project URL, a server-side secret key (or legacy service-role key), and the bucket name. The key never goes into Git or the browser.
+3. Keep OIDC sign-in enabled and the email allowlist configured. Papertrail derives a private storage path from the authenticated provider issuer and subject; cloud restore is skipped if the current browser session already contains documents.
+4. In **Workspace backup**, choose **Save private cloud workspace** after making changes. On the next clean sign-in session, Papertrail restores that account's latest saved backup automatically. This is an explicit save workflow, not continuous autosave.
+
+The bucket must be private. Supabase server secret keys bypass Storage row-level security, so the key is used only by the Streamlit server; never expose it to browser code. Supabase's Storage access-control guide describes private buckets and server keys: [Storage access control](https://supabase.com/docs/guides/storage/security/access-control). Private uploads use the standard object API documented for [Storage uploads](https://supabase.com/docs/guides/storage/uploads/standard-uploads).
 
 Upload PDF, DOCX, PPTX, TXT, or Markdown files from the sidebar and click **Add / re-index selected documents**. New files join the current session library; a selected file with the same name replaces its earlier version. Use **×** beside a document to remove it. Updating the library rebuilds its index and clears evaluation labels and answer reviews tied to the previous document set. Use **Search within documents** to limit search and research chat to selected papers; the default is all indexed documents. Choose **Hybrid** to combine semantic and TF-IDF rankings with reciprocal rank fusion, or use either method alone or compare both. Hybrid search still returns keyword results if the semantic model is unavailable. Semantic search uses `sentence-transformers/all-MiniLM-L6-v2`; it downloads the model the first time the index is built, then runs locally. Choose **Abstractive (local model)** and click **Generate grounded answer** to draft a cited answer with `google/flan-t5-small`; its model weights download on first use. Files are processed in memory for the current app session. For scanned PDFs, turn on **OCR scanned PDFs** before indexing; Tesseract and the selected language data must be installed locally.
 
@@ -67,6 +76,7 @@ Use **Research chat** below search results for follow-up questions. Each turn re
 - Manual supported/unsupported answer reviews summarized in-session
 - Native, branded light and dark themes
 - Optional OIDC sign-in with an explicit email allowlist
+- Optional account-scoped cloud workspace backups and automatic restore through Supabase Storage
 - Batched search form and guided empty-library experience
 - Add, replace, and remove documents in the current session library
 - Download and restore a portable ZIP backup of documents, evaluation labels, answer reviews, and notebook findings
@@ -84,7 +94,7 @@ Use **Research chat** below search results for follow-up questions. Each turn re
 4. Polish the portfolio demo and deployment workflow. *(Hosted deployment complete.)*
 5. Add cross-source synthesis with source-balanced evidence. *(First version complete; validate with multiple papers.)*
 6. Add batch literature review tools. *(Evidence matrix and cited answer drafts are ready; validate on a larger labeled paper set.)*
-7. Prepare hosted multi-user use. *(Optional OIDC sign-in and email allowlisting are ready; persistent storage is still required before accounts can keep separate workspaces across sessions.)*
+7. Prepare hosted multi-user use. *(OIDC allowlisting and per-account private cloud backups are implemented; configure Supabase secrets and validate account separation before wider use.)*
 
 See [DEMO.md](DEMO.md) for a one-minute product walkthrough, architecture diagram, and presentation notes.
 See [data/evaluation/README.md](data/evaluation/README.md) for the starter benchmark and source PDFs.

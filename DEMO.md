@@ -26,8 +26,9 @@ Papertrail is a source-first research workspace for searching PDFs, Word and Pow
 - Retrieval is local after the models have downloaded; there is no API key requirement.
 - Every passage stays attached to its source file and page, slide, or document passage.
 - The answer generator receives retrieved passages and is instructed to cite them; readers should still check those citations against the paper.
-- Documents and evaluation labels live in the Streamlit session. The Docker volume stores model files, not uploaded PDFs.
-- Workspace ZIP backups preserve original documents, extraction settings, evaluation labels, answer reviews, and notebook findings; the semantic index is rebuilt on restore. Merge mode keeps other current documents and combines compatible labels, reviews, and findings; same-name files use the restored copy, and labels tied to changed file contents are cleared.
+- Without private cloud storage, documents and evaluation labels live in the Streamlit session. The Docker volume stores model files, not uploaded PDFs.
+- With Supabase Storage configured, each approved OIDC account can save a private workspace archive and have it restored on its next clean session. Saving is manual. Workspace ZIP backups preserve original documents, extraction settings, evaluation labels, answer reviews, citation metadata, and notebook findings; the semantic index is rebuilt on restore.
+- Merge mode keeps other current documents and combines compatible labels, reviews, and findings; same-name files use the restored copy, and labels tied to changed file contents are cleared.
 - Saved findings keep the question, cited passages, and your notes together; export them as Markdown for reports or study notes.
 - Notebook tags and text search help organize findings; both tags and notes travel with workspace backups and Markdown exports.
 - Collections group findings by paper, project, or topic, and appear in the app, Markdown export, and workspace backup.
@@ -76,4 +77,4 @@ flowchart LR
 
 ## Run the demo
 
-See [README.md](README.md) for local Python, Docker, and optional OIDC sign-in instructions. The Docker setup binds the app to localhost at [http://localhost:8501](http://localhost:8501). Without OIDC secrets, the app remains open; use the email allowlist before sharing a private deployment. Sign-in does not provide persistent storage.
+See [README.md](README.md) for local Python, Docker, optional OIDC sign-in, and persistent cloud workspace setup. The Docker setup binds the app to localhost at [http://localhost:8501](http://localhost:8501). Without OIDC secrets, the app remains open; use the email allowlist and a private Supabase Storage bucket for account-separated workspaces.

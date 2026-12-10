@@ -38,6 +38,7 @@ from research_assistant.references import (
     validate_reference_metadata,
 )
 from research_assistant.crossref import lookup_crossref_doi
+from research_assistant.cloud_workspace import SupabaseWorkspaceStore
 from research_assistant.workspace import (
     MAX_WORKSPACE_BYTES,
     MAX_WORKSPACE_DOCUMENTS,
@@ -53,6 +54,7 @@ st.set_page_config(page_title="Papertrail | Research workspace", page_icon=":mat
 try:
     auth_config = st.secrets.get("auth")
     access_config = st.secrets.get("papertrail_access", {})
+    workspace_storage_config = st.secrets.get("workspace_storage", {})
 except Exception as error:
     st.error(f"Could not read the authentication settings: {error}")
     st.stop()
@@ -101,6 +103,35 @@ if auth_required:
         for session_key in list(st.session_state.keys()):
             del st.session_state[session_key]
     st.session_state["_papertrail_authenticated_email"] = signed_in_email
+
+cloud_workspace_store = None
+cloud_workspace_owner = None
+cloud_workspace_error = ""
+cloud_storage_requested = isinstance(workspace_storage_config, Mapping) and bool(workspace_storage_config)
+if cloud_storage_requested:
+    if not auth_required:
+        cloud_workspace_error = "Private cloud workspaces require OIDC sign-in and an approved email allowlist."
+    else:
+        project_url = str(workspace_storage_config.get("project_url", "")).strip()
+        secret_key = str(workspace_storage_config.get("secret_key", "")).strip()
+        bucket = str(workspace_storage_config.get("bucket", "papertrail-workspaces")).strip()
+        identity_issuer = str(st.user.get("iss", "")).strip()
+        identity_subject = str(st.user.get("sub", "")).strip()
+        if not project_url or not secret_key or not identity_issuer or not identity_subject:
+            cloud_workspace_error = "Private cloud workspace settings or the OIDC identity are incomplete."
+        else:
+            cloud_workspace_owner = hashlib.sha256(
+                f"{identity_issuer}\x00{identity_subject}".encode("utf-8")
+            ).hexdigest()
+            try:
+                cloud_workspace_store = SupabaseWorkspaceStore(
+                    project_url,
+                    secret_key,
+                    bucket,
+                    cloud_workspace_owner,
+                )
+            except ValueError as error:
+                cloud_workspace_error = str(error)
 
 if "chunks" not in st.session_state:
     st.session_state.chunks = []
@@ -228,6 +259,55 @@ def rebuild_library_index():
     except Exception as error:
         return f"Keyword search is ready, but semantic indexing failed: {error}"
 
+
+if cloud_workspace_store is not None:
+    loaded_owner = st.session_state.get("_papertrail_cloud_workspace_owner")
+    if loaded_owner != cloud_workspace_owner:
+        st.session_state["_papertrail_cloud_workspace_owner"] = cloud_workspace_owner
+        if st.session_state.document_chunks:
+            st.session_state.cloud_workspace_notice = (
+                "Private cloud restore was skipped because this browser session already has documents. "
+                "Save or back up the current workspace, then open a fresh session to load the cloud copy."
+            )
+        else:
+            try:
+                with st.spinner("Checking for your private cloud workspace..."):
+                    cloud_archive = cloud_workspace_store.load()
+                    if cloud_archive is None:
+                        st.session_state.cloud_workspace_notice = (
+                            "No private cloud workspace is saved yet. Index your papers and choose "
+                            "Save private cloud workspace to keep them for your next session."
+                        )
+                    else:
+                        cloud_bundle = load_workspace_archive(cloud_archive)
+                        restored_document_chunks = {}
+                        for name, file_bytes in cloud_bundle.document_files.items():
+                            settings = cloud_bundle.extraction_settings.get(name, {})
+                            extracted_chunks = extract_document_chunks(
+                                file_bytes,
+                                name,
+                                ocr=settings.get("ocr") is True,
+                                ocr_language=str(settings.get("language", "eng")),
+                            )
+                            if not extracted_chunks:
+                                raise ValueError(f"No searchable text could be restored from {name}.")
+                            restored_document_chunks[name] = extracted_chunks
+
+                        st.session_state.document_files = cloud_bundle.document_files
+                        st.session_state.document_extraction_settings = cloud_bundle.extraction_settings
+                        st.session_state.document_chunks = restored_document_chunks
+                        index_message = rebuild_library_index()
+                        st.session_state.evaluation_cases = cloud_bundle.evaluation_cases
+                        st.session_state.answer_reviews = cloud_bundle.answer_reviews
+                        st.session_state.saved_findings = cloud_bundle.saved_findings
+                        st.session_state.source_metadata = cloud_bundle.source_metadata
+                        st.session_state.cloud_workspace_notice = (
+                            f"Restored your private cloud workspace with {len(restored_document_chunks)} "
+                            f"document(s). {index_message}"
+                        )
+            except (ValueError, OSError) as error:
+                st.session_state.cloud_workspace_notice = f"Could not restore your private cloud workspace: {error}"
+
 with st.sidebar:
     st.title("Papertrail")
     st.caption("Your source-grounded research library")
@@ -321,6 +401,7 @@ with st.sidebar:
     with st.expander("Workspace backup", expanded=False):
         st.caption("Save your source files, citation details, evaluation labels, answer reviews, and research notebook together. Restoring rebuilds the index and clears the current research chat.")
         if st.session_state.document_files:
+            workspace_archive = None
             try:
                 workspace_archive = build_workspace_archive(
                     st.session_state.document_files,
@@ -340,10 +421,28 @@ with st.sidebar:
                     mime="application/zip",
                     width="stretch",
                 )
+                if cloud_workspace_store is not None:
+                    if st.button("Save private cloud workspace", width="stretch"):
+                        try:
+                            with st.spinner("Saving your private cloud workspace..."):
+                                cloud_workspace_store.save(workspace_archive)
+                            st.success("Saved your private cloud workspace.")
+                        except ValueError as error:
+                            st.error(f"Could not save your private cloud workspace: {error}")
         elif st.session_state.document_chunks:
             st.info("The current session has indexed passages but no saved originals. Re-upload the documents to include them in a backup.")
         else:
             st.caption("Index a document first to create a workspace backup.")
+
+        if cloud_workspace_store is not None:
+            st.caption("Your private cloud workspace is partitioned by your authenticated OIDC account.")
+        elif cloud_workspace_error:
+            st.warning(cloud_workspace_error)
+        elif not cloud_storage_requested:
+            st.caption("Private cloud storage is optional and is not configured for this app.")
+        cloud_workspace_notice = st.session_state.pop("cloud_workspace_notice", "")
+        if cloud_workspace_notice:
+            st.info(cloud_workspace_notice)
 
         workspace_upload = st.file_uploader(
             "Restore a workspace backup",
