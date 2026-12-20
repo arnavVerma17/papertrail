@@ -15,6 +15,14 @@ python -m pip install -r requirements.txt
 python -m streamlit run app.py
 ```
 
+Run the built-in regression checks with:
+
+```powershell
+python -m unittest discover -s tests -v
+```
+
+GitHub Actions runs these checks on pushes to `main` and on pull requests.
+
 ## Run with Docker
 
 Install Docker Desktop, then run:
